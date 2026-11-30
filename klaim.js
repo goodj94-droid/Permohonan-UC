@@ -27,7 +27,11 @@
   /* ---------- fungsi dasar ---------- */
   var baseGetMalam = window.getMalam, baseGetAllowance = window.getAllowance;
   window.getMalam = function (e) { return isKlaim(e) ? 0 : baseGetMalam(e); };
-  window.getAllowance = function (e) { return isKlaim(e) ? 0 : baseGetAllowance(e); };
+  window.getAllowance = function (e) {
+    if (isKlaim(e)) return 0;
+    if (e && e.tipe === 'menginap' && +e.tarifMalam > 0) return window.getMalam(e) * (+e.tarifMalam);
+    return baseGetAllowance(e);
+  };
   ['formatDateID', 'formatDateExcel', 'formatDurasi', 'getDateLabelShort'].forEach(function (n) {
     var b = window[n];
     if (typeof b !== 'function') return;
@@ -58,6 +62,16 @@
         kb.onclick = function () { presetKlaim = true; openEntryModal(); };
         first.parentNode.insertBefore(kb, first.nextSibling);
       }
+    }
+    if (!$('tarifWrap') && $('calcBox')) {
+      var w = document.createElement('div');
+      w.id = 'tarifWrap';
+      w.innerHTML = '<label>Tarif allowance per malam</label>' +
+        '<select id="tarifSel"></select>' +
+        '<input type="number" id="tarifCustom" placeholder="Rp per malam" style="display:none;margin-top:6px">';
+      $('calcBox').parentNode.insertBefore(w, $('calcBox'));
+      $('tarifSel').addEventListener('change', applyTarif);
+      $('tarifCustom').addEventListener('input', applyTarif);
     }
     guardSave();
     if (!$('sKlaim') && $('sSelisih') && $('sSelisih').parentNode) {
@@ -633,6 +647,51 @@
     });
     bg.classList.add('show');
   }
+
+
+  /* ---------- tarif allowance per malam bisa diubah per perjalanan ---------- */
+  function jabRate() { return +(state.meta && state.meta.jabatanAllowance) || 300000; }
+  function fillTarif() {
+    var sel = $('tarifSel'), cu = $('tarifCustom');
+    if (!sel || !editingEntry) return;
+    var jab = jabRate(), cur = +editingEntry.tarifMalam || 0;
+    var opts = [['', 'Sesuai jabatan (Rp ' + rp(jab) + ')'], ['125000', 'Rp 125.000 (sama seperti pulang hari)']];
+    if (jab !== 300000) opts.push(['300000', 'Rp 300.000']);
+    opts.push(['custom', 'Nominal lain…']);
+    sel.innerHTML = opts.map(function (o) { return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('');
+    var known = opts.some(function (o) { return o[0] === String(cur); });
+    sel.value = !cur ? '' : known ? String(cur) : 'custom';
+    cu.style.display = sel.value === 'custom' ? '' : 'none';
+    cu.value = sel.value === 'custom' ? cur : '';
+  }
+  function applyTarif() {
+    if (!editingEntry) return;
+    var sel = $('tarifSel'), cu = $('tarifCustom');
+    cu.style.display = sel.value === 'custom' ? '' : 'none';
+    var v = sel.value === 'custom' ? (+cu.value || 0) : (+sel.value || 0);
+    if (v > 0) editingEntry.tarifMalam = v; else delete editingEntry.tarifMalam;
+    updateAllowance();
+  }
+  var baseSetTipeUI2 = window.setTipeUI;
+  window.setTipeUI = function (t) {
+    baseSetTipeUI2(t);
+    var w = $('tarifWrap');
+    if (w) w.style.display = t === 'menginap' ? '' : 'none';
+    if (t === 'menginap') fillTarif();
+  };
+  var baseUpd2 = window.updateAllowance;
+  window.updateAllowance = function () {
+    baseUpd2();
+    if (!editingEntry || editingEntry.tipe !== 'menginap' || !(+editingEntry.tarifMalam > 0)) return;
+    var cb = $('calcBox');
+    if (cb) cb.innerHTML = 'Allowance: <b>Rp ' + rp(getAllowance(editingEntry)) + '</b> (' + getMalam(editingEntry) +
+      ' malam × Rp ' + rp(+editingEntry.tarifMalam) + ') • Total entry: <b>Rp ' + rp(entryTotal(editingEntry)) + '</b>';
+  };
+  var baseOpen2 = window.openEntryModal;
+  window.openEntryModal = function () {
+    baseOpen2.apply(this, arguments);
+    if (editingEntry && editingEntry.tipe === 'menginap') fillTarif();
+  };
 
   /* ---------- mulai ---------- */
   build();
