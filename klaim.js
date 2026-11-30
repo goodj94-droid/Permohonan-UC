@@ -213,6 +213,7 @@
   /* ---------- Excel: format sama, klaim ikut tabel ---------- */
   async function buildExcel(mode) {
     if (mode === 'klaim') return buildKlaimExcel();
+    if (mode === 'pengajuan') return buildPengajuanExcel();
     try {
       const all = getEntriesForMonth(currentMonth);
       const ents = mode === 'klaim' ? all.filter(isKlaim)
@@ -411,12 +412,15 @@
 
   /* ---------- Excel KLAIM: file terpisah, format form Permohonan Pembayaran ---------- */
   var BLN3 = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  async function buildKlaimExcel() {
+  async function buildKlaimExcel() { return buildFormExcel('klaim'); }
+  async function buildPengajuanExcel() { return buildFormExcel('pengajuan'); }
+  async function buildFormExcel(kind) {
+    var peng = kind === 'pengajuan';
     try {
-      var ents = getEntriesForMonth(currentMonth).filter(isKlaim)
+      var ents = getEntriesForMonth(currentMonth).filter(function (e) { return peng ? !isKlaim(e) : isKlaim(e); })
         .sort(function (a, b) { return String(a.tanggalMulai).localeCompare(String(b.tanggalMulai)); });
-      if (!ents.length) { toast('Belum ada klaim bulan ini', 'err'); return; }
-      toast('Membuat Excel klaim...', 'ok');
+      if (!ents.length) { toast(peng ? 'Belum ada perjalanan bulan ini' : 'Belum ada klaim bulan ini', 'err'); return; }
+      toast(peng ? 'Membuat Excel pengajuan...' : 'Membuat Excel klaim...', 'ok');
 
       var wb = new ExcelJS.Workbook();
       var ws = wb.addWorksheet('Permohonan', { views: [{ showGridLines: false }] });
@@ -447,7 +451,8 @@
           var row = 2 + i;
           put('A' + row, { value: o[0], center: true });
           ws.mergeCells('B' + row + ':D' + row);
-          put('B' + row, { value: o[1] });
+          var pick = peng && o[0] === 'a';
+          put('B' + row, { value: pick ? o[1] + '  \u2714' : o[1], bold: pick });
         });
       ws.getRow(5).height = 14;
       for (var rr = 1; rr <= 5; rr++) {
@@ -470,6 +475,10 @@
       ents.forEach(function (e) {
         var items = (e.biayaLain || []).filter(function (b) { return b.nama || b.jumlah; })
           .map(function (b) { return { nama: b.nama || '', jml: +b.jumlah || 0 }; });
+        if (peng) {
+          var lbl = ('Allowance ' + (e.namaTrip || ((e.tujuan && e.tujuan[0] && e.tujuan[0].tempat) || '').replace(/^RS[ID]?\s+/, ''))).trim();
+          items.unshift({ nama: lbl, jml: +getAllowance(e) || 0 });
+        }
         if (!items.length) items = [{ nama: '', jml: 0 }];
         // keterangan: tempat + keperluan jadi satu kalimat; kalau kosong pakai keterangan klaim
         var ket = [];
@@ -481,6 +490,7 @@
 
         var m = String(e.tanggalMulai || '').split('-').map(Number);
         var tgl = m.length === 3 && m[0] ? new Date(Date.UTC(m[0], m[1] - 1, m[2])) : '';
+        if (peng) tgl = formatDateExcel(e) + (formatDurasi(e) ? '\n' + formatDurasi(e) : '');
         var r0 = r, n = items.length;
         items.forEach(function (it, i) {
           put('B' + r, { value: it.nama, border: true, top: n > 1 });
@@ -492,10 +502,11 @@
         });
         var rEnd = r - 1;
         if (n > 1) { ws.mergeCells('A' + r0 + ':A' + rEnd); ws.mergeCells('D' + r0 + ':D' + rEnd); }
-        put('A' + r0, { value: tgl, center: true, border: true, numFmt: 'd-mmm-yy', top: n > 1 });
+        put('A' + r0, { value: tgl, center: true, border: true, numFmt: 'd-mmm-yy', top: n > 1, wrap: peng });
         put('D' + r0, { value: ketText, border: true, wrap: true, top: true });
         // tinggi baris agar keterangan yang panjang tidak terpotong
         var lines = ketText.split('\n').reduce(function (s, l) { return s + Math.max(1, Math.ceil(l.length / 48)); }, 0);
+        if (peng && tgl) lines = Math.max(lines, 2);
         var need = lines * 15, have = n * 15;
         if (need > have) ws.getRow(rEnd).height = need - (n - 1) * 15;
       });
@@ -517,20 +528,33 @@
       put('B' + r, { value: '(.......................)' });
       put('C' + r, { value: '(....................)' });
       put('D' + r, { value: '(......................)' });
+      if (peng) {
+        r += 2;
+        put('A' + r, { value: 'Allowance untuk perjalanan up Country' }); r += 2;
+        [['Perjalanan tidak menginap', 'Rp. 125.000/hari'], ['Perjalanan menginap utk Sales & Teknisi', 'Rp. 300.000/hari'],
+          ['Perjalanan menginap utk Supervisor', 'Rp. 350.000/hari'], ['Perjalanan menginap utk Asisten Manager', 'Rp. 400.000/hari'],
+          ['Perjalanan menginap utk Manager', 'Rp. 500.000/hari']].forEach(function (f) {
+          put('A' + r, { value: f[0] }); put('C' + r, { value: f[1] }); r++;
+        });
+        r++;
+        put('A' + r, { value: 'Allowance perjalanan tidak termasuk biaya tiket pesawat dan kendaraan umum (dan taxi dalam kota)' }); r++;
+        put('A' + r, { value: 'Pengajuan untuk allowance ini harap dikirimkan ke Keuangan 2 (dua) hari sebelum keberangkatan' });
+      }
 
       ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
         margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 } };
 
       var buf = await wb.xlsx.writeBuffer();
       var blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      downloadBlob(blob, 'Klaim_' + monthLabelID(currentMonth).replace(/\s+/g, '_') + '.xlsx');
-      toast('Excel klaim di-download', 'ok');
+      downloadBlob(blob, (peng ? 'Pengajuan_' : 'Klaim_') + monthLabelID(currentMonth).replace(/\s+/g, '_') + '.xlsx');
+      toast(peng ? 'Excel pengajuan di-download' : 'Excel klaim di-download', 'ok');
     } catch (err) {
       console.error('klaim excel error:', err);
       toast('Excel error: ' + err.message, 'err');
     }
   }
   window.exportKlaimExcel = buildKlaimExcel;
+  window.exportPengajuanExcel = buildPengajuanExcel;
 
   /* pilihan isi Excel: muncul hanya kalau bulan itu punya perjalanan DAN klaim */
   function showExcelPicker(np, nk) {
@@ -548,9 +572,10 @@
     bg.innerHTML =
       '<div class="modal"><div class="mh"><h3>Excel: isinya apa saja?</h3><button class="x" id="xlsX">\u00d7</button></div>' +
       '<div style="display:grid;gap:8px">' +
-      '<button class="btn sec" data-m="semua" style="justify-content:space-between"><span>Semua</span><span>' + (np + nk) + ' entry \u2022 Rp ' + rp(tp + tk) + '</span></button>' +
+      (nk ? '<button class="btn sec" data-m="semua" style="justify-content:space-between"><span>Semua</span><span>' + (np + nk) + ' entry \u2022 Rp ' + rp(tp + tk) + '</span></button>' : '') +
       '<button class="btn sec" data-m="perjalanan" style="justify-content:space-between"><span>Perjalanan saja</span><span>' + np + ' entry \u2022 Rp ' + rp(tp) + '</span></button>' +
-      '<button class="btn" data-m="klaim" style="background:#7c3aed;justify-content:space-between"><span>Klaim saja</span><span>' + nk + ' entry \u2022 Rp ' + rp(tk) + '</span></button>' +
+      '<button class="btn sec" data-m="pengajuan" style="justify-content:space-between"><span>Pengajuan (dana advance)</span><span>' + np + ' perjalanan</span></button>' +
+      (nk ? '<button class="btn" data-m="klaim" style="background:#7c3aed;justify-content:space-between"><span>Klaim saja</span><span>' + nk + ' entry \u2022 Rp ' + rp(tk) + '</span></button>' : '') +
       '</div></div>';
     bg.querySelector('#xlsX').onclick = function () { bg.classList.remove('show'); };
     bg.querySelectorAll('[data-m]').forEach(function (b) {
@@ -563,8 +588,8 @@
     var all = getEntriesForMonth(currentMonth);
     if (!all.length) { toast('Tidak ada entry bulan ini', 'err'); return; }
     var nk = all.filter(isKlaim).length, np = all.length - nk;
-    if (nk && np) { showExcelPicker(np, nk); return; }
-    return buildExcel(nk && !np ? 'klaim' : 'semua');
+    if (np) { showExcelPicker(np, nk); return; }
+    return buildExcel('klaim');
   };
 
 
