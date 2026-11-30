@@ -192,7 +192,18 @@
       xb.onclick = function () { buildKlaimExcel(); };
       k.parentNode.insertBefore(xb, k.nextSibling);
     }
+    var nb = $('btnNotaKlaim');
+    if (!nb && xb) {
+      nb = document.createElement('button');
+      nb.id = 'btnNotaKlaim';
+      nb.className = 'btn full';
+      nb.style.cssText = 'background:#7c3aed;margin:0 0 4px';
+      nb.textContent = '\uD83D\uDCF7 Download Nota Klaim (Word, terpisah)';
+      nb.onclick = function () { docxFor('klaim'); };
+      xb.parentNode.insertBefore(nb, xb.nextSibling);
+    }
     if (xb) xb.style.display = kl.length ? '' : 'none';
+    if (nb) nb.style.display = kl.length ? '' : 'none';
     if (k) {
       if (kl.length) { k.style.display = 'block'; k.textContent = '\uD83E\uDDFE Klaim reimburse (' + kl.length + '): Rp ' + rp(kt) + ' \u2014 terpisah dari Realisasi & Selisih'; }
       else k.style.display = 'none';
@@ -555,6 +566,48 @@
     if (nk && np) { showExcelPicker(np, nk); return; }
     return buildExcel(nk && !np ? 'klaim' : 'semua');
   };
+
+
+  /* ---------- Word NOTA: nota klaim terpisah dari nota perjalanan (penyelesaian) ---------- */
+  var baseDocx = window.exportDocx;
+  async function docxFor(kind) {
+    var baseGet = window.getEntriesForMonth, baseLbl = window.monthLabelID;
+    window.getEntriesForMonth = function () {
+      return baseGet.apply(this, arguments).filter(function (e) { return kind === 'klaim' ? isKlaim(e) : !isKlaim(e); });
+    };
+    if (kind === 'klaim') window.monthLabelID = function () { return 'Klaim ' + baseLbl.apply(this, arguments); };
+    try { return await baseDocx(); }
+    finally { window.getEntriesForMonth = baseGet; window.monthLabelID = baseLbl; }
+  }
+  function fotoCount(list) { return list.reduce(function (a, e) { return a + ((e.photos && e.photos.length) || 0); }, 0); }
+  window.exportDocx = function () {
+    var all = getEntriesForMonth(currentMonth);
+    var nk = fotoCount(all.filter(isKlaim)), np = fotoCount(all.filter(function (e) { return !isKlaim(e); }));
+    if (nk && np) { showNotaPicker(np, nk); return; }
+    return docxFor(nk && !np ? 'klaim' : 'perjalanan');
+  };
+  function showNotaPicker(np, nk) {
+    var bg = $('notaPick');
+    if (!bg) {
+      bg = document.createElement('div');
+      bg.id = 'notaPick';
+      bg.className = 'modal-bg';
+      bg.addEventListener('click', function (ev) { if (ev.target === bg) bg.classList.remove('show'); });
+      document.body.appendChild(bg);
+    }
+    bg.innerHTML =
+      '<div class="modal"><div class="mh"><h3>Word nota: yang mana?</h3><button class="x" id="notaX">×</button></div>' +
+      '<div class="help" style="margin-bottom:8px">Nota perjalanan dan nota klaim dibuat sebagai dua file terpisah.</div>' +
+      '<div style="display:grid;gap:8px">' +
+      '<button class="btn sec" data-k="perjalanan" style="justify-content:space-between"><span>Nota perjalanan (penyelesaian)</span><span>' + np + ' foto</span></button>' +
+      '<button class="btn" data-k="klaim" style="background:#7c3aed;justify-content:space-between"><span>Nota klaim</span><span>' + nk + ' foto</span></button>' +
+      '</div></div>';
+    bg.querySelector('#notaX').onclick = function () { bg.classList.remove('show'); };
+    bg.querySelectorAll('[data-k]').forEach(function (b) {
+      b.onclick = function () { bg.classList.remove('show'); docxFor(b.getAttribute('data-k')); };
+    });
+    bg.classList.add('show');
+  }
 
   /* ---------- mulai ---------- */
   build();
