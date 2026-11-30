@@ -25,6 +25,25 @@
   document.head.appendChild(st);
 
   /* ---------- fungsi dasar ---------- */
+  /* rencana pengajuan (estimasi) disimpan di state.entries dengan rencana:true,
+     tapi tidak ikut daftar, total, Excel penyelesaian, ataupun Word nota. */
+  var baseGetEntries = window.getEntriesForMonth;
+  window.getEntriesForMonth = function (mk) { return baseGetEntries.apply(this, arguments).filter(function (e) { return !e.rencana; }); };
+  function rencanaFor(mk) {
+    return state.entries.filter(function (e) { return e.rencana && monthKey(e.tanggalMulai) === mk; })
+      .sort(function (a, b) { return a.tanggalMulai.localeCompare(b.tanggalMulai); });
+  }
+  window.getAvailableMonths = function () {
+    var set = new Set();
+    state.entries.forEach(function (e) { if (!e.rencana) set.add(monthKey(e.tanggalMulai)); });
+    Object.keys(state.pengajuanPerBulan).forEach(function (k) { set.add(k); });
+    set.add(todayISO().substring(0, 7));
+    return Array.from(set).sort().reverse();
+  };
+  var pengMk = null, lastCur = null;
+  function nextMk(mk) { var p = mk.split('-').map(Number), y = p[0], m = p[1] + 1; if (m > 12) { m = 1; y++; } return y + '-' + String(m).padStart(2, '0'); }
+  var presetRencana = false;
+
   var baseGetMalam = window.getMalam, baseGetAllowance = window.getAllowance;
   window.getMalam = function (e) { return isKlaim(e) ? 0 : baseGetMalam(e); };
   window.getAllowance = function (e) {
@@ -206,6 +225,7 @@
   window.renderAll = function () {
     baseRenderAll.apply(this, arguments);
     build();
+    renderRencana();
     var ents = getEntriesForMonth(currentMonth);
     var kl = ents.filter(isKlaim);
     var real = ents.filter(function (e) { return !isKlaim(e); }).reduce(function (s, e) { return s + entryTotal(e); }, 0);
@@ -285,10 +305,11 @@
     if (mode === 'klaim') return buildKlaimExcel();
     
     try {
-      const all = getEntriesForMonth(currentMonth);
+      const mk = mode === 'pengajuan' ? pengMk : currentMonth;
+      const all = mode === 'pengajuan' ? rencanaFor(mk) : getEntriesForMonth(mk);
       const ents = mode === 'klaim' ? all.filter(isKlaim)
-        : (mode === 'perjalanan' || mode === 'pengajuan') ? all.filter(function (e) { return !isKlaim(e); }) : all;
-      if (ents.length === 0) { toast('Tidak ada entry untuk pilihan ini', 'err'); return; }
+        : mode === 'pengajuan' ? all : mode === 'perjalanan' ? all.filter(function (e) { return !isKlaim(e); }) : all;
+      if (ents.length === 0) { toast(mode === 'pengajuan' ? 'Belum ada rencana untuk ' + monthLabelID(mk) : 'Tidak ada entry untuk pilihan ini', 'err'); return; }
       toast('Membuat Excel...', 'ok');
 
       const wb = new ExcelJS.Workbook();
@@ -474,7 +495,7 @@
       const buf = await wb.xlsx.writeBuffer();
       const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const suffix = mode === 'klaim' ? '_Klaim' : mode === 'perjalanan' ? '_Perjalanan' : mode === 'pengajuan' ? '_Pengajuan' : '';
-      downloadBlob(blob, `Permohonan_${monthLabelID(currentMonth).replace(/\s+/g, '_')}${suffix}.xlsx`);
+      downloadBlob(blob, `Permohonan_${monthLabelID(mk).replace(/\s+/g, '_')}${suffix}.xlsx`);
       toast('Excel di-download', 'ok');
     } catch (err) {
       console.error('exportExcel error:', err);
@@ -648,7 +669,6 @@
       '<div style="display:grid;gap:8px">' +
       (nk ? '<button class="btn sec" data-m="semua" style="justify-content:space-between"><span>Semua</span><span>' + (np + nk) + ' entry \u2022 Rp ' + rp(tp + tk) + '</span></button>' : '') +
       '<button class="btn sec" data-m="perjalanan" style="justify-content:space-between"><span>Perjalanan saja</span><span>' + np + ' entry \u2022 Rp ' + rp(tp) + '</span></button>' +
-      '<button class="btn sec" data-m="pengajuan" style="justify-content:space-between"><span>Pengajuan (dana advance)</span><span>' + np + ' perjalanan</span></button>' +
       (nk ? '<button class="btn" data-m="klaim" style="background:#7c3aed;justify-content:space-between"><span>Klaim saja</span><span>' + nk + ' entry \u2022 Rp ' + rp(tk) + '</span></button>' : '') +
       '</div></div>';
     bg.querySelector('#xlsX').onclick = function () { bg.classList.remove('show'); };
@@ -662,8 +682,8 @@
     var all = getEntriesForMonth(currentMonth);
     if (!all.length) { toast('Tidak ada entry bulan ini', 'err'); return; }
     var nk = all.filter(isKlaim).length, np = all.length - nk;
-    if (np) { showExcelPicker(np, nk); return; }
-    return buildExcel('klaim');
+    if (nk && np) { showExcelPicker(np, nk); return; }
+    return buildExcel(nk && !np ? 'klaim' : 'semua');
   };
 
 
@@ -797,6 +817,93 @@
     im.onerror = function () { URL.revokeObjectURL(url); toast('Foto tidak bisa dibuka', 'err'); };
     im.src = url;
   }
+
+
+  /* ---------- Rencana Pengajuan (estimasi bulan depan, tanpa nota) ---------- */
+  function buildRencana() {
+    if ($('rencanaCard') || !$('entryList')) return;
+    var card = document.createElement('div');
+    card.className = 'card'; card.id = 'rencanaCard';
+    card.innerHTML = '<details id="rencanaDet"><summary id="rencanaSum">Rencana Pengajuan</summary><div id="rencanaBody" style="margin-top:10px"></div></details>';
+    $('entryList').parentNode.insertBefore(card, $('entryList'));
+  }
+  function monthOptions() {
+    var set = {}; set[pengMk] = 1; set[nextMk(currentMonth)] = 1; set[nextMk(nextMk(currentMonth))] = 1;
+    state.entries.forEach(function (e) { if (e.rencana) set[monthKey(e.tanggalMulai)] = 1; });
+    return Object.keys(set).sort();
+  }
+  function renderRencana() {
+    buildRencana();
+    var body = $('rencanaBody'); if (!body) return;
+    if (!pengMk || lastCur !== currentMonth) { pengMk = nextMk(currentMonth); lastCur = currentMonth; }
+    var list = rencanaFor(pengMk);
+    var tot = list.reduce(function (a, e) { return a + entryTotal(e); }, 0);
+    $('rencanaSum').textContent = '📝 Rencana Pengajuan ' + monthLabelID(pengMk) + ' (' + list.length + ') • Rp ' + rp(tot);
+    var h = '<div class="help" style="margin-bottom:8px">Estimasi kegiatan untuk diajukan ke kantor. Tanpa nota, dan tidak masuk Realisasi.</div>' +
+      '<select id="pengMonth">' + monthOptions().map(function (m) { return '<option value="' + m + '"' + (m === pengMk ? ' selected' : '') + '>' + monthLabelID(m) + '</option>'; }).join('') + '</select>';
+    if (!list.length) h += '<div class="help" style="margin:10px 0">Belum ada rencana untuk bulan ini.</div>';
+    list.forEach(function (e) {
+      var places = (e.tujuan || []).map(function (t) { return t.tempat; }).filter(Boolean).join(', ');
+      var pill = e.tipe === 'harian' ? '<span class="pill">Pulang hari</span>' : '<span class="pill warn">' + getMalam(e) + ' malam</span>';
+      var biaya = (e.biayaLain || []).map(function (b) { return '<div style="display:flex;justify-content:space-between;font-size:12px;padding:1px 0"><span>' + escape(b.nama) + '</span><span style="color:var(--muted)">Rp ' + rp(b.jumlah) + '</span></div>'; }).join('');
+      h += '<div style="border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-top:8px">' +
+        '<div style="display:flex;justify-content:space-between;gap:8px"><div><b>' + formatDateID(e) + '</b> ' + pill +
+        '<div style="font-size:12px;color:var(--muted)">' + escape(e.namaTrip || places || '(tanpa nama)') + '</div></div>' +
+        '<div style="font-weight:700;white-space:nowrap">Rp ' + rp(entryTotal(e)) + '</div></div>' +
+        '<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0 1px"><span>Allowance' + (e.tipe === 'menginap' ? ' (' + getMalam(e) + ' mlm)' : '') + '</span><span style="color:var(--muted)">Rp ' + rp(getAllowance(e)) + '</span></div>' +
+        biaya +
+        '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" data-ed="' + e.id + '">✏️ Edit</button>' +
+        '<button class="btn sec sm" data-real="' + e.id + '">Jadikan realisasi</button></div></div>';
+    });
+    h += '<div style="display:grid;gap:8px;margin-top:12px"><button class="btn full" id="btnRencanaAdd">+ Tambah Rencana</button>' +
+      '<button class="btn ok full" id="btnRencanaXls">⬇ Download Excel Pengajuan</button></div>';
+    body.innerHTML = h;
+    $('pengMonth').onchange = function () { pengMk = this.value; lastCur = currentMonth; renderRencana(); };
+    $('btnRencanaAdd').onclick = function () { presetRencana = true; openEntryModal(); };
+    $('btnRencanaXls').onclick = function () { buildExcel('pengajuan'); };
+    body.querySelectorAll('[data-ed]').forEach(function (b) { b.onclick = function () { openEntryModal(b.getAttribute('data-ed')); }; });
+    body.querySelectorAll('[data-real]').forEach(function (b) {
+      b.onclick = function () {
+        var e = state.entries.find(function (x) { return x.id === b.getAttribute('data-real'); });
+        if (!e || !confirm('Jadikan realisasi? Entry ini pindah ke daftar kegiatan (bisa ditambah foto nota).')) return;
+        delete e.rencana; scheduleSave(); renderAll(); toast('Dipindah ke realisasi', 'ok');
+      };
+    });
+  }
+  function showFoto(on) {
+    var g = $('photoGrid'); if (!g) return;
+    var els = [g.previousElementSibling, g, $('photoInput'), g.nextElementSibling && g.nextElementSibling.nextElementSibling];
+    els.forEach(function (el) { if (el) el.style.display = on ? '' : 'none'; });
+    if ($('photoInput')) $('photoInput').style.display = 'none';
+  }
+  var baseOpen4 = window.openEntryModal;
+  window.openEntryModal = function (id) {
+    var pr = presetRencana; presetRencana = false;
+    baseOpen4.apply(this, arguments);
+    if (!id && pr && editingEntry) {
+      var d = pengMk + '-01';
+      editingEntry.rencana = true; editingEntry.tipe = 'harian';
+      editingEntry.tanggalMulai = d; editingEntry.tanggalSelesai = d;
+      $('tMulai').value = d; $('tSelesai').value = d;
+      setTipeUI('harian'); updateAllowance();
+    }
+    var rc = !!(editingEntry && editingEntry.rencana);
+    showFoto(!rc);
+    if ($('segKlaim')) $('segKlaim').style.display = rc ? 'none' : '';
+    if (rc) $('modalTitle').textContent = id ? 'Edit Rencana' : 'Tambah Rencana';
+  };
+  var baseSave2 = window.saveEntry;
+  window.saveEntry = function () {
+    if (!(editingEntry && editingEntry.rencana)) return baseSave2.apply(this, arguments);
+    var prev = currentMonth, mk = monthKey($('tMulai').value || '');
+    var had = mk in state.pengajuanPerBulan, t0 = window.toast;
+    window.toast = function (m, k) { if (/^Pindah ke bulan/.test(m)) return; return t0(m, k); };
+    try { baseSave2.apply(this, arguments); } finally { window.toast = t0; }
+    if (mk && !had && !state.entries.some(function (e) { return !e.rencana && monthKey(e.tanggalMulai) === mk; })) delete state.pengajuanPerBulan[mk];
+    currentMonth = prev;
+    if (mk) { pengMk = mk; lastCur = prev; }
+    renderAll(); scheduleSave();
+  };
 
   /* ---------- mulai ---------- */
   build();
