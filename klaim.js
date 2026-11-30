@@ -182,6 +182,17 @@
     s.querySelector('.k').textContent = sel >= 0 ? 'Kelebihan' : 'Kurang';
     s.className = 'stat ' + (sel >= 0 ? 'pos' : 'neg');
     var k = $('sKlaim');
+    var xb = $('btnXlsKlaim');
+    if (!xb && k) {
+      xb = document.createElement('button');
+      xb.id = 'btnXlsKlaim';
+      xb.className = 'btn full';
+      xb.style.cssText = 'background:#7c3aed;margin:8px 0 4px';
+      xb.textContent = '\u2B07 Download Excel Klaim (terpisah)';
+      xb.onclick = function () { buildKlaimExcel(); };
+      k.parentNode.insertBefore(xb, k.nextSibling);
+    }
+    if (xb) xb.style.display = kl.length ? '' : 'none';
     if (k) {
       if (kl.length) { k.style.display = 'block'; k.textContent = '\uD83E\uDDFE Klaim reimburse (' + kl.length + '): Rp ' + rp(kt) + ' \u2014 terpisah dari Realisasi & Selisih'; }
       else k.style.display = 'none';
@@ -189,10 +200,13 @@
   };
 
   /* ---------- Excel: format sama, klaim ikut tabel ---------- */
-  window.exportExcel = async function () {
+  async function buildExcel(mode) {
+    if (mode === 'klaim') return buildKlaimExcel();
     try {
-      const ents = getEntriesForMonth(currentMonth);
-      if (ents.length === 0) { toast('Tidak ada entry bulan ini', 'err'); return; }
+      const all = getEntriesForMonth(currentMonth);
+      const ents = mode === 'klaim' ? all.filter(isKlaim)
+        : mode === 'perjalanan' ? all.filter(function (e) { return !isKlaim(e); }) : all;
+      if (ents.length === 0) { toast('Tidak ada entry untuk pilihan ini', 'err'); return; }
       toast('Membuat Excel...', 'ok');
 
       const wb = new ExcelJS.Workbook();
@@ -315,23 +329,25 @@
 
       r++;
 
-      const peng = +(state.pengajuanPerBulan[currentMonth] || 0);
-      styleCell(`A${r}`, { value: 'Pengajuan', left: true });
-      styleCell(`C${r}`, { value: peng, right: true, numFmt: '#,##0' });
-      r++;
-      styleCell(`A${r}`, { value: 'Realisasi', left: true });
-      styleCell(`C${r}`, { value: realisasi, right: true, numFmt: '#,##0' });
-      r++;
-      if (klaimTotal > 0) {
-        styleCell(`A${r}`, { value: 'Klaim (reimburse)', left: true });
-        styleCell(`C${r}`, { value: klaimTotal, right: true, numFmt: '#,##0' });
+      if (mode !== 'klaim') {
+        const peng = +(state.pengajuanPerBulan[currentMonth] || 0);
+        styleCell(`A${r}`, { value: 'Pengajuan', left: true });
+        styleCell(`C${r}`, { value: peng, right: true, numFmt: '#,##0' });
         r++;
-      }
-      const sel = peng - realisasi;
-      styleCell(`A${r}`, { value: sel >= 0 ? 'Kelebihan' : 'Kurang', left: true });
-      styleCell(`C${r}`, { value: sel, bold: true, color: 'FFFF0000', right: true, numFmt: '#,##0' });
-      r++;
+        styleCell(`A${r}`, { value: 'Realisasi', left: true });
+        styleCell(`C${r}`, { value: realisasi, right: true, numFmt: '#,##0' });
+        r++;
+        if (klaimTotal > 0) {
+          styleCell(`A${r}`, { value: 'Klaim (reimburse)', left: true });
+          styleCell(`C${r}`, { value: klaimTotal, right: true, numFmt: '#,##0' });
+          r++;
+        }
+        const sel = peng - realisasi;
+        styleCell(`A${r}`, { value: sel >= 0 ? 'Kelebihan' : 'Kurang', left: true });
+        styleCell(`C${r}`, { value: sel, bold: true, color: 'FFFF0000', right: true, numFmt: '#,##0' });
+        r++;
 
+      }
       r += 2;
 
       styleCell(`A${r}`, { value: 'Dibuat oleh,', left: true });
@@ -372,12 +388,172 @@
 
       const buf = await wb.xlsx.writeBuffer();
       const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      downloadBlob(blob, `Permohonan_${monthLabelID(currentMonth).replace(/\s+/g, '_')}.xlsx`);
+      const suffix = mode === 'klaim' ? '_Klaim' : mode === 'perjalanan' ? '_Perjalanan' : '';
+      downloadBlob(blob, `Permohonan_${monthLabelID(currentMonth).replace(/\s+/g, '_')}${suffix}.xlsx`);
       toast('Excel di-download', 'ok');
     } catch (err) {
       console.error('exportExcel error:', err);
       toast('Excel error: ' + err.message, 'err');
     }
+  }
+
+
+  /* ---------- Excel KLAIM: file terpisah, format form Permohonan Pembayaran ---------- */
+  var BLN3 = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  async function buildKlaimExcel() {
+    try {
+      var ents = getEntriesForMonth(currentMonth).filter(isKlaim)
+        .sort(function (a, b) { return String(a.tanggalMulai).localeCompare(String(b.tanggalMulai)); });
+      if (!ents.length) { toast('Belum ada klaim bulan ini', 'err'); return; }
+      toast('Membuat Excel klaim...', 'ok');
+
+      var wb = new ExcelJS.Workbook();
+      var ws = wb.addWorksheet('Permohonan', { views: [{ showGridLines: false }] });
+      [14, 36, 14, 50].forEach(function (w, i) { ws.getColumn(i + 1).width = w; });
+
+      var thin = { style: 'thin', color: { argb: 'FF000000' } };
+      var box = { top: thin, left: thin, bottom: thin, right: thin };
+      function put(addr, o) {
+        var c = ws.getCell(addr);
+        if (o.value !== undefined) c.value = o.value;
+        c.font = { name: 'Calibri', size: 11, bold: !!o.bold };
+        var al = { vertical: o.top ? 'top' : 'middle', horizontal: o.center ? 'center' : o.right ? 'right' : 'left' };
+        if (o.wrap) al.wrapText = true;
+        c.alignment = al;
+        if (o.border) c.border = o.border === true ? box : o.border;
+        if (o.numFmt) c.numFmt = o.numFmt;
+        return c;
+      }
+      function emptyRow(r) { [1, 2, 3, 4].forEach(function (c) { ws.getCell(r, c).border = box; }); }
+
+      var r = 1;
+      // kotak judul + pilihan a/b/c (garis luar saja)
+      ws.mergeCells('A1:D1');
+      put('A1', { value: 'PERMOHONAN PEMBAYARAN', bold: true, center: true });
+      ws.getRow(1).height = 22;
+      [['a', 'Pengajuan DANA ADVANCE'], ['b', 'Penyelesaian dana ADVANCE yang diterima'], ['c', 'REIMBURSE ( klaim ) Lampirkan BON Asli']]
+        .forEach(function (o, i) {
+          var row = 2 + i;
+          put('A' + row, { value: o[0], center: true });
+          ws.mergeCells('B' + row + ':D' + row);
+          put('B' + row, { value: o[1] });
+        });
+      ws.getRow(5).height = 14;
+      for (var rr = 1; rr <= 5; rr++) {
+        var top = rr === 1 ? thin : undefined, bot = rr === 5 ? thin : undefined;
+        ws.getCell(rr, 1).border = { left: thin, top: top, bottom: bot };
+        ws.getCell(rr, 2).border = { top: top, bottom: bot };
+        ws.getCell(rr, 3).border = { top: top, bottom: bot };
+        ws.getCell(rr, 4).border = { right: thin, top: top, bottom: bot };
+      }
+      r = 6;
+
+      ['Tanggal', 'Untuk Pembiayaan', 'Jumlah', 'Keterangan'].forEach(function (t, i) {
+        put(ws.getRow(r).getCell(i + 1).address, { value: t, bold: false, center: true, border: true });
+      });
+      ws.getRow(r).height = 18;
+      r++;
+      emptyRow(r); r++;
+
+      var total = 0;
+      ents.forEach(function (e) {
+        var items = (e.biayaLain || []).filter(function (b) { return b.nama || b.jumlah; })
+          .map(function (b) { return { nama: b.nama || '', jml: +b.jumlah || 0 }; });
+        if (!items.length) items = [{ nama: '', jml: 0 }];
+        // keterangan: tempat + keperluan jadi satu kalimat; kalau kosong pakai keterangan klaim
+        var ket = [];
+        (e.tujuan || []).forEach(function (t) {
+          var line = [t.tempat].concat((t.aktivitas || []).filter(Boolean)).filter(Boolean).join(' ');
+          if (line) ket.push(line);
+        });
+        var ketText = ket.length ? ket.join('\n') : (e.namaTrip || '');
+
+        var m = String(e.tanggalMulai || '').split('-').map(Number);
+        var tgl = m.length === 3 && m[0] ? new Date(Date.UTC(m[0], m[1] - 1, m[2])) : '';
+        var r0 = r, n = items.length;
+        items.forEach(function (it, i) {
+          put('B' + r, { value: it.nama, border: true, top: n > 1 });
+          put('C' + r, { value: it.jml, right: true, border: true, numFmt: '#,##0' });
+          put('A' + r, { border: true });
+          put('D' + r, { border: true });
+          total += it.jml;
+          r++;
+        });
+        var rEnd = r - 1;
+        if (n > 1) { ws.mergeCells('A' + r0 + ':A' + rEnd); ws.mergeCells('D' + r0 + ':D' + rEnd); }
+        put('A' + r0, { value: tgl, center: true, border: true, numFmt: 'd-mmm-yy', top: n > 1 });
+        put('D' + r0, { value: ketText, border: true, wrap: true, top: true });
+        // tinggi baris agar keterangan yang panjang tidak terpotong
+        var lines = ketText.split('\n').reduce(function (s, l) { return s + Math.max(1, Math.ceil(l.length / 48)); }, 0);
+        var need = lines * 15, have = n * 15;
+        if (need > have) ws.getRow(rEnd).height = need - (n - 1) * 15;
+      });
+
+      emptyRow(r); r++;
+      put('A' + r, { border: true });
+      put('B' + r, { value: 'Total', bold: true, center: true, border: true });
+      put('C' + r, { value: total, bold: true, right: true, border: true, numFmt: '#,##0' });
+      put('D' + r, { border: true });
+      r++;
+      emptyRow(r); r += 3;
+
+      put('A' + r, { value: 'Dibuat oleh,' });
+      put('C' + r, { value: 'Mengetahui,' });
+      put('D' + r, { value: 'Menyetujui,' });
+      r += 5;
+      var nm = (state.meta && state.meta.nama) || '............';
+      put('A' + r, { value: '(' + nm + ')' });
+      put('B' + r, { value: '(.......................)' });
+      put('C' + r, { value: '(....................)' });
+      put('D' + r, { value: '(......................)' });
+
+      ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+        margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 } };
+
+      var buf = await wb.xlsx.writeBuffer();
+      var blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      downloadBlob(blob, 'Klaim_' + monthLabelID(currentMonth).replace(/\s+/g, '_') + '.xlsx');
+      toast('Excel klaim di-download', 'ok');
+    } catch (err) {
+      console.error('klaim excel error:', err);
+      toast('Excel error: ' + err.message, 'err');
+    }
+  }
+  window.exportKlaimExcel = buildKlaimExcel;
+
+  /* pilihan isi Excel: muncul hanya kalau bulan itu punya perjalanan DAN klaim */
+  function showExcelPicker(np, nk) {
+    var bg = $('excelPick');
+    if (!bg) {
+      bg = document.createElement('div');
+      bg.id = 'excelPick';
+      bg.className = 'modal-bg';
+      bg.addEventListener('click', function (ev) { if (ev.target === bg) bg.classList.remove('show'); });
+      document.body.appendChild(bg);
+    }
+    var ents = getEntriesForMonth(currentMonth);
+    var tp = ents.filter(function (e) { return !isKlaim(e); }).reduce(function (a, e) { return a + entryTotal(e); }, 0);
+    var tk = ents.filter(isKlaim).reduce(function (a, e) { return a + entryTotal(e); }, 0);
+    bg.innerHTML =
+      '<div class="modal"><div class="mh"><h3>Excel: isinya apa saja?</h3><button class="x" id="xlsX">\u00d7</button></div>' +
+      '<div style="display:grid;gap:8px">' +
+      '<button class="btn sec" data-m="semua" style="justify-content:space-between"><span>Semua</span><span>' + (np + nk) + ' entry \u2022 Rp ' + rp(tp + tk) + '</span></button>' +
+      '<button class="btn sec" data-m="perjalanan" style="justify-content:space-between"><span>Perjalanan saja</span><span>' + np + ' entry \u2022 Rp ' + rp(tp) + '</span></button>' +
+      '<button class="btn" data-m="klaim" style="background:#7c3aed;justify-content:space-between"><span>Klaim saja</span><span>' + nk + ' entry \u2022 Rp ' + rp(tk) + '</span></button>' +
+      '</div></div>';
+    bg.querySelector('#xlsX').onclick = function () { bg.classList.remove('show'); };
+    bg.querySelectorAll('[data-m]').forEach(function (b) {
+      b.onclick = function () { bg.classList.remove('show'); buildExcel(b.getAttribute('data-m')); };
+    });
+    bg.classList.add('show');
+  }
+
+  window.exportExcel = function () {
+    var all = getEntriesForMonth(currentMonth);
+    if (!all.length) { toast('Tidak ada entry bulan ini', 'err'); return; }
+    var nk = all.filter(isKlaim).length, np = all.length - nk;
+    if (nk && np) { showExcelPicker(np, nk); return; }
+    return buildExcel(nk && !np ? 'klaim' : 'semua');
   };
 
   /* ---------- mulai ---------- */
