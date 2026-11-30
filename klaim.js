@@ -73,6 +73,27 @@
       $('tarifSel').addEventListener('change', applyTarif);
       $('tarifCustom').addEventListener('input', applyTarif);
     }
+    if (!$('ttdWrap') && $('metaJabatan')) {
+      var row = $('metaJabatan').closest('.row') || $('metaJabatan').parentNode;
+      var tw = document.createElement('div');
+      tw.id = 'ttdWrap';
+      tw.style.marginTop = '10px';
+      tw.innerHTML = '<label>Tanda tangan (otomatis di Excel, bagian "Dibuat oleh")</label>' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+        '<img id="ttdPrev" alt="" style="height:60px;display:none;border:1px dashed #cbd5e1;border-radius:6px;padding:2px;background:#fff">' +
+        '<button type="button" class="btn sec sm" id="ttdPick">Pilih foto tanda tangan</button>' +
+        '<button type="button" class="btn err sec sm" id="ttdDel" style="display:none">Hapus</button>' +
+        '<input type="file" id="ttdFile" accept="image/*" style="display:none"></div>' +
+        '<div class="help">Foto tanda tangan di kertas putih. Latar putih dihapus otomatis. Tersimpan di HP ini saja.</div>';
+      row.parentNode.insertBefore(tw, row.nextSibling);
+      $('ttdPick').onclick = function () { $('ttdFile').click(); };
+      $('ttdDel').onclick = function () { delete state.meta.ttd; delete state.meta.ttdW; delete state.meta.ttdH; scheduleSave(); showTtd(); toast('Tanda tangan dihapus', 'ok'); };
+      $('ttdFile').onchange = function (ev) {
+        var f = ev.target.files[0]; ev.target.value = '';
+        if (f) processTtd(f);
+      };
+    }
+    showTtd();
     guardSave();
     if (!$('sKlaim') && $('sSelisih') && $('sSelisih').parentNode) {
       var grid = $('sSelisih').parentNode;
@@ -224,14 +245,42 @@
     }
   };
 
+
+  /* ---------- lingkaran huruf a/b/c & tanda tangan di Excel ---------- */
+  var circleURL = null;
+  function circleImage() {
+    if (circleURL) return circleURL;
+    var c = document.createElement('canvas');
+    c.width = 120; c.height = 72;
+    var g = c.getContext('2d');
+    g.strokeStyle = '#000'; g.lineWidth = 4;
+    g.beginPath(); g.ellipse(60, 36, 54, 30, 0, 0, Math.PI * 2); g.stroke();
+    return (circleURL = c.toDataURL('image/png'));
+  }
+  // huruf = ['a'] / ['b'] / ['b','c']; baris a/b/c berada di baris 2,3,4
+  function addCircles(wb, ws, letters) {
+    var id = wb.addImage({ base64: circleImage(), extension: 'png' });
+    letters.forEach(function (l) {
+      var row = 2 + 'abc'.indexOf(l);
+      ws.addImage(id, { tl: { col: 0.3, row: row - 1 + 0.02 }, ext: { width: 40, height: 19 }, editAs: 'oneCell' });
+    });
+  }
+  function addSignature(wb, ws, dibuatRow) {
+    var t = state.meta && state.meta.ttd;
+    if (!t) return;
+    var id = wb.addImage({ base64: t, extension: 'png' });
+    var h = 84, w = Math.round(h * (state.meta.ttdW || 166) / (state.meta.ttdH || 220));
+    ws.addImage(id, { tl: { col: 0.12, row: dibuatRow + 0.15 }, ext: { width: w, height: h }, editAs: 'oneCell' });
+  }
+
   /* ---------- Excel: format sama, klaim ikut tabel ---------- */
   async function buildExcel(mode) {
     if (mode === 'klaim') return buildKlaimExcel();
-    if (mode === 'pengajuan') return buildPengajuanExcel();
+    
     try {
       const all = getEntriesForMonth(currentMonth);
       const ents = mode === 'klaim' ? all.filter(isKlaim)
-        : mode === 'perjalanan' ? all.filter(function (e) { return !isKlaim(e); }) : all;
+        : (mode === 'perjalanan' || mode === 'pengajuan') ? all.filter(function (e) { return !isKlaim(e); }) : all;
       if (ents.length === 0) { toast('Tidak ada entry untuk pilihan ini', 'err'); return; }
       toast('Membuat Excel...', 'ok');
 
@@ -291,6 +340,7 @@
         r++;
       });
 
+      addCircles(wb, ws, mode === 'pengajuan' ? ['a'] : (ents.some(isKlaim) ? (ents.some(function (e) { return !isKlaim(e); }) ? ['b', 'c'] : ['c']) : ['b']));
       styleCell(`A${r}`, { value: 'Tanggal', bold: true, center: true, border: true });
       styleCell(`B${r}`, { value: 'Untuk Pembiayaan', bold: true, center: true, border: true });
       styleCell(`C${r}`, { value: 'Jumlah', bold: true, center: true, border: true });
@@ -355,7 +405,7 @@
 
       r++;
 
-      if (mode !== 'klaim') {
+      if (mode === 'semua' || mode === 'perjalanan') {
         const peng = +(state.pengajuanPerBulan[currentMonth] || 0);
         styleCell(`A${r}`, { value: 'Pengajuan', left: true });
         styleCell(`C${r}`, { value: peng, right: true, numFmt: '#,##0' });
@@ -379,9 +429,11 @@
       styleCell(`A${r}`, { value: 'Dibuat oleh,', left: true });
       styleCell(`C${r}`, { value: 'Mengetahui,', left: true });
       styleCell(`D${r}`, { value: 'Menyetujui,', left: true });
+      addSignature(wb, ws, r);
       r += 5;
 
       styleCell(`A${r}`, { value: `(${state.meta.nama || '.................'})`, left: true });
+      styleCell(`B${r}`, { value: '(.......................)', left: true });
       styleCell(`C${r}`, { value: '(.................)', left: true });
       styleCell(`D${r}`, { value: '(.................)', left: true });
       r += 2;
@@ -414,7 +466,7 @@
 
       const buf = await wb.xlsx.writeBuffer();
       const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const suffix = mode === 'klaim' ? '_Klaim' : mode === 'perjalanan' ? '_Perjalanan' : '';
+      const suffix = mode === 'klaim' ? '_Klaim' : mode === 'perjalanan' ? '_Perjalanan' : mode === 'pengajuan' ? '_Pengajuan' : '';
       downloadBlob(blob, `Permohonan_${monthLabelID(currentMonth).replace(/\s+/g, '_')}${suffix}.xlsx`);
       toast('Excel di-download', 'ok');
     } catch (err) {
@@ -427,7 +479,7 @@
   /* ---------- Excel KLAIM: file terpisah, format form Permohonan Pembayaran ---------- */
   var BLN3 = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   async function buildKlaimExcel() { return buildFormExcel('klaim'); }
-  async function buildPengajuanExcel() { return buildFormExcel('pengajuan'); }
+  async function buildPengajuanExcel() { return buildExcel('pengajuan'); }
   async function buildFormExcel(kind) {
     var peng = kind === 'pengajuan';
     try {
@@ -465,8 +517,7 @@
           var row = 2 + i;
           put('A' + row, { value: o[0], center: true });
           ws.mergeCells('B' + row + ':D' + row);
-          var pick = peng && o[0] === 'a';
-          put('B' + row, { value: pick ? o[1] + '  \u2714' : o[1], bold: pick });
+          put('B' + row, { value: o[1] });
         });
       ws.getRow(5).height = 14;
       for (var rr = 1; rr <= 5; rr++) {
@@ -476,6 +527,7 @@
         ws.getCell(rr, 3).border = { top: top, bottom: bot };
         ws.getCell(rr, 4).border = { right: thin, top: top, bottom: bot };
       }
+      addCircles(wb, ws, [peng ? 'a' : 'c']);
       r = 6;
 
       ['Tanggal', 'Untuk Pembiayaan', 'Jumlah', 'Keterangan'].forEach(function (t, i) {
@@ -536,6 +588,7 @@
       put('A' + r, { value: 'Dibuat oleh,' });
       put('C' + r, { value: 'Mengetahui,' });
       put('D' + r, { value: 'Menyetujui,' });
+      addSignature(wb, ws, r);
       r += 5;
       var nm = (state.meta && state.meta.nama) || '............';
       put('A' + r, { value: '(' + nm + ')' });
@@ -692,6 +745,51 @@
     baseOpen2.apply(this, arguments);
     if (editingEntry && editingEntry.tipe === 'menginap') fillTarif();
   };
+
+
+  /* ---------- tanda tangan: foto -> PNG transparan ---------- */
+  function showTtd() {
+    var img = $('ttdPrev'), del = $('ttdDel');
+    if (!img) return;
+    var t = state.meta && state.meta.ttd;
+    img.style.display = t ? '' : 'none';
+    if (t) img.src = t;
+    if (del) del.style.display = t ? '' : 'none';
+  }
+  function processTtd(file) {
+    var url = URL.createObjectURL(file), im = new Image();
+    im.onload = function () {
+      try {
+        var sc = Math.min(1, 700 / Math.max(im.width, im.height));
+        var w = Math.max(1, Math.round(im.width * sc)), h = Math.max(1, Math.round(im.height * sc));
+        var c = document.createElement('canvas'); c.width = w; c.height = h;
+        var g = c.getContext('2d'); g.drawImage(im, 0, 0, w, h);
+        var d = g.getImageData(0, 0, w, h), px = d.data, n = w * h, lum = new Float32Array(n), hasA = false;
+        for (var i = 0; i < n; i++) { lum[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]; if (px[i * 4 + 3] < 250) hasA = true; }
+        var sorted = Array.prototype.slice.call(lum).sort(function (a, b) { return a - b; });
+        var bg = sorted[Math.floor(n * 0.9)] || 255;
+        var minX = w, minY = h, maxX = -1, maxY = -1;
+        for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+          var k = y * w + x, a;
+          if (hasA) a = px[k * 4 + 3];
+          else a = Math.max(0, Math.min(255, Math.round((bg - lum[k]) / (bg * 0.55) * 255)));
+          if (a < 40) a = 0;
+          px[k * 4] = 0; px[k * 4 + 1] = 0; px[k * 4 + 2] = 40; px[k * 4 + 3] = a;
+          if (a > 0) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+        }
+        if (maxX < 0) { toast('Tanda tangan tidak terdeteksi. Pakai foto di kertas putih.', 'err'); return; }
+        g.putImageData(d, 0, 0);
+        var cw = maxX - minX + 1, ch = maxY - minY + 1, r2 = Math.min(1, 220 / ch);
+        var o = document.createElement('canvas'); o.width = Math.max(1, Math.round(cw * r2)); o.height = Math.max(1, Math.round(ch * r2));
+        o.getContext('2d').drawImage(c, minX, minY, cw, ch, 0, 0, o.width, o.height);
+        state.meta.ttd = o.toDataURL('image/png'); state.meta.ttdW = o.width; state.meta.ttdH = o.height;
+        scheduleSave(); showTtd(); toast('Tanda tangan tersimpan', 'ok');
+      } catch (e) { toast('Gagal memproses foto', 'err'); }
+      URL.revokeObjectURL(url);
+    };
+    im.onerror = function () { URL.revokeObjectURL(url); toast('Foto tidak bisa dibuka', 'err'); };
+    im.src = url;
+  }
 
   /* ---------- mulai ---------- */
   build();
