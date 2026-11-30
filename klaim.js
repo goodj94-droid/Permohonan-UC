@@ -247,23 +247,26 @@
 
 
   /* ---------- lingkaran huruf a/b/c & tanda tangan di Excel ---------- */
-  var circleURL = null;
-  function circleImage() {
-    if (circleURL) return circleURL;
+  var circleCache = {};
+  // Gambar selebar sel (kolom A) setinggi baris, lingkarannya di tengah. Dipasang dengan
+  // jangkar sel utuh (tanpa selisih pecahan), jadi posisinya sama di semua aplikasi Excel.
+  function circleImage(colChars) {
+    if (circleCache[colChars]) return circleCache[colChars];
+    var S = 8, wpx = Math.round(colChars * 7 + 5), hpx = 20;
     var c = document.createElement('canvas');
-    c.width = 120; c.height = 72;
+    c.width = wpx * S; c.height = hpx * S;
     var g = c.getContext('2d');
-    g.strokeStyle = '#000'; g.lineWidth = 4;
-    g.beginPath(); g.ellipse(60, 36, 54, 30, 0, 0, Math.PI * 2); g.stroke();
-    return (circleURL = c.toDataURL('image/png'));
+    g.strokeStyle = '#000'; g.lineWidth = 1.4 * S;
+    g.beginPath(); g.ellipse(c.width / 2, c.height / 2, 11 * S, 8.4 * S, 0, 0, Math.PI * 2); g.stroke();
+    return (circleCache[colChars] = c.toDataURL('image/png'));
   }
   // huruf = ['a'] / ['b'] / ['b','c']; baris a/b/c berada di baris 2,3,4
-  function addCircles(wb, ws, letters) {
-    var id = wb.addImage({ base64: circleImage(), extension: 'png' });
+  function addCircles(wb, ws, letters, colChars) {
+    var id = wb.addImage({ base64: circleImage(colChars), extension: 'png' });
+    [2, 3, 4].forEach(function (r) { ws.getRow(r).height = 15; });
     letters.forEach(function (l) {
       var row = 2 + 'abc'.indexOf(l);
-      // dijangkarkan ke sel (persen lebar kolom), jadi tetap pas di tengah huruf di aplikasi mana pun
-      ws.addImage(id, { tl: { col: 0.34, row: row - 1 + 0.04 }, br: { col: 0.66, row: row - 0.04 }, editAs: 'twoCell' });
+      ws.addImage(id, { tl: { col: 0, row: row - 1 }, br: { col: 1, row: row }, editAs: 'twoCell' });
     });
   }
   function addSignature(wb, ws, dibuatRow) {
@@ -344,7 +347,7 @@
         r++;
       });
 
-      addCircles(wb, ws, mode === 'pengajuan' ? ['a'] : (ents.some(isKlaim) ? (ents.some(function (e) { return !isKlaim(e); }) ? ['b', 'c'] : ['c']) : ['b']));
+      addCircles(wb, ws, mode === 'pengajuan' ? ['a'] : (ents.some(isKlaim) ? (ents.some(function (e) { return !isKlaim(e); }) ? ['b', 'c'] : ['c']) : ['b']), 22);
       styleCell(`A${r}`, { value: 'Tanggal', bold: true, center: true, border: true });
       styleCell(`B${r}`, { value: 'Untuk Pembiayaan', bold: true, center: true, border: true });
       styleCell(`C${r}`, { value: 'Jumlah', bold: true, center: true, border: true });
@@ -531,7 +534,7 @@
         ws.getCell(rr, 3).border = { top: top, bottom: bot };
         ws.getCell(rr, 4).border = { right: thin, top: top, bottom: bot };
       }
-      addCircles(wb, ws, [peng ? 'a' : 'c']);
+      addCircles(wb, ws, [peng ? 'a' : 'c'], 18);
       r = 6;
 
       ['Tanggal', 'Untuk Pembiayaan', 'Jumlah', 'Keterangan'].forEach(function (t, i) {
