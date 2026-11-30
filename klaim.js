@@ -69,18 +69,11 @@
         seg.appendChild(sb);
       }
     }
-    if (!$('btnTambahKlaim')) {
-      var first = document.querySelector('button[onclick="openEntryModal()"]');
-      if (first) {
-        first.style.marginBottom = '8px';
-        var kb = document.createElement('button');
-        kb.id = 'btnTambahKlaim';
-        kb.className = 'btn full';
-        kb.style.cssText = 'background:#7c3aed;margin-bottom:12px';
-        kb.textContent = '+ Tambah Klaim (Reimburse)';
-        kb.onclick = function () { presetKlaim = true; openEntryModal(); };
-        first.parentNode.insertBefore(kb, first.nextSibling);
-      }
+    var first = document.querySelector('button[onclick="openEntryModal()"]');
+    if (first && !first.__one) {
+      first.__one = true;
+      first.textContent = '+ Tambah';
+      first.onclick = function () { showAddChooser(); };
     }
     if (!$('tarifWrap') && $('calcBox')) {
       var w = document.createElement('div');
@@ -225,6 +218,7 @@
   window.renderAll = function () {
     baseRenderAll.apply(this, arguments);
     build();
+    oneDownloadButton();
     renderRencana();
     var ents = getEntriesForMonth(currentMonth);
     var kl = ents.filter(isKlaim);
@@ -237,28 +231,6 @@
     s.querySelector('.k').textContent = sel >= 0 ? 'Kelebihan' : 'Kurang';
     s.className = 'stat ' + (sel >= 0 ? 'pos' : 'neg');
     var k = $('sKlaim');
-    var xb = $('btnXlsKlaim');
-    if (!xb && k) {
-      xb = document.createElement('button');
-      xb.id = 'btnXlsKlaim';
-      xb.className = 'btn full';
-      xb.style.cssText = 'background:#7c3aed;margin:8px 0 4px';
-      xb.textContent = '\u2B07 Download Excel Klaim (terpisah)';
-      xb.onclick = function () { buildKlaimExcel(); };
-      k.parentNode.insertBefore(xb, k.nextSibling);
-    }
-    var nb = $('btnNotaKlaim');
-    if (!nb && xb) {
-      nb = document.createElement('button');
-      nb.id = 'btnNotaKlaim';
-      nb.className = 'btn full';
-      nb.style.cssText = 'background:#7c3aed;margin:0 0 4px';
-      nb.textContent = '\uD83D\uDCF7 Download Nota Klaim (Word, terpisah)';
-      nb.onclick = function () { docxFor('klaim'); };
-      xb.parentNode.insertBefore(nb, xb.nextSibling);
-    }
-    if (xb) xb.style.display = kl.length ? '' : 'none';
-    if (nb) nb.style.display = kl.length ? '' : 'none';
     if (k) {
       if (kl.length) { k.style.display = 'block'; k.textContent = '\uD83E\uDDFE Klaim reimburse (' + kl.length + '): Rp ' + rp(kt) + ' \u2014 terpisah dari Realisasi & Selisih'; }
       else k.style.display = 'none';
@@ -841,7 +813,7 @@
     $('rencanaSum').textContent = '📝 Rencana Pengajuan ' + monthLabelID(pengMk) + ' (' + list.length + ') • Rp ' + rp(tot);
     var h = '<div class="help" style="margin-bottom:8px">Estimasi kegiatan untuk diajukan ke kantor. Tanpa nota, dan tidak masuk Realisasi.</div>' +
       '<select id="pengMonth">' + monthOptions().map(function (m) { return '<option value="' + m + '"' + (m === pengMk ? ' selected' : '') + '>' + monthLabelID(m) + '</option>'; }).join('') + '</select>';
-    if (!list.length) h += '<div class="help" style="margin:10px 0">Belum ada rencana untuk bulan ini.</div>';
+    if (!list.length) h += '<div class="help" style="margin:10px 0">Belum ada rencana. Tambah lewat tombol + Tambah.</div>';
     list.forEach(function (e) {
       var places = (e.tujuan || []).map(function (t) { return t.tempat; }).filter(Boolean).join(', ');
       var pill = e.tipe === 'harian' ? '<span class="pill">Pulang hari</span>' : '<span class="pill warn">' + getMalam(e) + ' malam</span>';
@@ -859,8 +831,6 @@
       '<button class="btn ok full" id="btnRencanaXls">⬇ Download Excel Pengajuan</button></div>';
     body.innerHTML = h;
     $('pengMonth').onchange = function () { pengMk = this.value; lastCur = currentMonth; renderRencana(); };
-    $('btnRencanaAdd').onclick = function () { presetRencana = true; openEntryModal(); };
-    $('btnRencanaXls').onclick = function () { buildExcel('pengajuan'); };
     body.querySelectorAll('[data-ed]').forEach(function (b) { b.onclick = function () { openEntryModal(b.getAttribute('data-ed')); }; });
     body.querySelectorAll('[data-real]').forEach(function (b) {
       b.onclick = function () {
@@ -904,6 +874,57 @@
     if (mk) { pengMk = mk; lastCur = prev; }
     renderAll(); scheduleSave();
   };
+
+
+  /* ---------- satu tombol Tambah dan satu tombol Download ---------- */
+  function showSheet(id, title, items) {
+    var bg = $(id);
+    if (!bg) {
+      bg = document.createElement('div');
+      bg.id = id; bg.className = 'modal-bg';
+      bg.addEventListener('click', function (ev) { if (ev.target === bg) bg.classList.remove('show'); });
+      document.body.appendChild(bg);
+    }
+    bg.innerHTML = '<div class="modal"><div class="mh"><h3>' + title + '</h3><button class="x">×</button></div><div style="display:grid;gap:8px"></div></div>';
+    bg.querySelector('.x').onclick = function () { bg.classList.remove('show'); };
+    var box = bg.querySelector('div[style]');
+    items.forEach(function (it) {
+      var b = document.createElement('button');
+      b.className = 'btn' + (it.color ? '' : ' sec');
+      if (it.color) b.style.background = it.color;
+      b.style.cssText += ';justify-content:space-between;text-align:left;gap:10px';
+      b.innerHTML = '<span>' + it.label + '</span><span style="font-size:12px;opacity:.85;white-space:nowrap">' + (it.sub || '') + '</span>';
+      b.onclick = function () { bg.classList.remove('show'); it.fn(); };
+      box.appendChild(b);
+    });
+    bg.classList.add('show');
+  }
+  function showAddChooser() {
+    showSheet('addPick', 'Tambah apa?', [
+      { label: '🚗 Perjalanan', sub: 'realisasi, dengan nota', color: '#2563eb', fn: function () { openEntryModal(); } },
+      { label: '🧾 Klaim', sub: 'reimburse', color: '#7c3aed', fn: function () { presetKlaim = true; openEntryModal(); } },
+      { label: '📝 Rencana pengajuan', sub: 'estimasi, tanpa nota', fn: function () { presetRencana = true; openEntryModal(); } }
+    ]);
+  }
+  function showDownload() {
+    var all = getEntriesForMonth(currentMonth), kl = all.filter(isKlaim), tr = all.filter(function (e) { return !isKlaim(e); });
+    var rc = rencanaFor(pengMk || nextMk(currentMonth));
+    var sum = function (l) { return l.reduce(function (a, e) { return a + entryTotal(e); }, 0); };
+    var items = [];
+    if (rc.length) items.push({ label: '📄 Pengajuan ' + monthLabelID(pengMk), sub: 'Excel • Rp ' + rp(sum(rc)), color: '#059669', fn: function () { buildExcel('pengajuan'); } });
+    if (tr.length) items.push({ label: '📄 Penyelesaian ' + monthLabelID(currentMonth), sub: 'Excel • Rp ' + rp(sum(tr)), color: '#059669', fn: function () { buildExcel('perjalanan'); } });
+    if (kl.length) items.push({ label: '📄 Klaim ' + monthLabelID(currentMonth), sub: 'Excel • Rp ' + rp(sum(kl)), color: '#7c3aed', fn: function () { buildKlaimExcel(); } });
+    if (fotoCount(tr)) items.push({ label: '📷 Nota perjalanan', sub: 'Word • ' + fotoCount(tr) + ' foto', fn: function () { docxFor('perjalanan'); } });
+    if (fotoCount(kl)) items.push({ label: '📷 Nota klaim', sub: 'Word • ' + fotoCount(kl) + ' foto', fn: function () { docxFor('klaim'); } });
+    if (!items.length) { toast('Belum ada data untuk di-download', 'err'); return; }
+    showSheet('dlPick', 'Download', items);
+  }
+  function oneDownloadButton() {
+    var bx = document.querySelector('.actions-bar button[onclick="exportExcel()"]');
+    var bw = document.querySelector('.actions-bar button[onclick="exportDocx()"]');
+    if (bx && !bx.__one) { bx.__one = true; bx.textContent = '⬇ Download'; bx.onclick = showDownload; }
+    if (bw) bw.style.display = 'none';
+  }
 
   /* ---------- mulai ---------- */
   build();
