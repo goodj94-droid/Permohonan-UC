@@ -262,12 +262,16 @@
     var id = wb.addImage({ base64: circleImage(), extension: 'png' });
     letters.forEach(function (l) {
       var row = 2 + 'abc'.indexOf(l);
-      ws.addImage(id, { tl: { col: 0.3, row: row - 1 + 0.02 }, ext: { width: 40, height: 19 }, editAs: 'oneCell' });
+      // dijangkarkan ke sel (persen lebar kolom), jadi tetap pas di tengah huruf di aplikasi mana pun
+      ws.addImage(id, { tl: { col: 0.34, row: row - 1 + 0.04 }, br: { col: 0.66, row: row - 0.04 }, editAs: 'twoCell' });
     });
   }
   function addSignature(wb, ws, dibuatRow) {
     var t = state.meta && state.meta.ttd;
-    if (!t) return;
+    if (!t) {
+      setTimeout(function () { toast('Tanda tangan belum diisi. Buka Pengaturan, lalu Pilih foto tanda tangan.', 'err'); }, 1800);
+      return;
+    }
     var id = wb.addImage({ base64: t, extension: 'png' });
     var h = 84, w = Math.round(h * (state.meta.ttdW || 166) / (state.meta.ttdH || 220));
     ws.addImage(id, { tl: { col: 0.12, row: dibuatRow + 0.15 }, ext: { width: w, height: h }, editAs: 'oneCell' });
@@ -287,7 +291,7 @@
       const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet('Permohonan', { views: [{ showGridLines: false }] });
 
-      ws.getColumn(1).width = 14;
+      ws.getColumn(1).width = 22;
       ws.getColumn(2).width = 36;
       ws.getColumn(3).width = 12;
       ws.getColumn(4).width = 50;
@@ -490,7 +494,7 @@
 
       var wb = new ExcelJS.Workbook();
       var ws = wb.addWorksheet('Permohonan', { views: [{ showGridLines: false }] });
-      [14, 36, 14, 50].forEach(function (w, i) { ws.getColumn(i + 1).width = w; });
+      [18, 36, 14, 50].forEach(function (w, i) { ws.getColumn(i + 1).width = w; });
 
       var thin = { style: 'thin', color: { argb: 'FF000000' } };
       var box = { top: thin, left: thin, bottom: thin, right: thin };
