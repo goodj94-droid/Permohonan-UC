@@ -466,8 +466,8 @@
 
       const buf = await wb.xlsx.writeBuffer();
       const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      const suffix = mode === 'klaim' ? '_Klaim' : mode === 'perjalanan' ? '_Perjalanan' : mode === 'pengajuan' ? '_Pengajuan' : '';
-      downloadBlob(blob, `Permohonan_${monthLabelID(mk).replace(/\s+/g, '_')}${suffix}.xlsx`);
+      const awal = mode === 'pengajuan' ? 'Pengajuan' : mode === 'klaim' ? 'Klaim' : 'Penyelesaian';
+      downloadBlob(blob, `${awal}_${monthLabelID(mk).replace(/\s+/g, '_')}.xlsx`);
       toast('Excel di-download', 'ok');
     } catch (err) {
       console.error('exportExcel error:', err);
