@@ -876,6 +876,223 @@
   };
 
 
+
+  /* ---------- PDF: isi sama dengan Excel, baris tidak pernah terpotong ---------- */
+  var JSPDF_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+  function loadJsPdf() {
+    return new Promise(function (res, rej) {
+      if (window.jspdf && window.jspdf.jsPDF) return res(window.jspdf.jsPDF);
+      var sc = document.createElement('script');
+      sc.src = JSPDF_URL;
+      sc.onload = function () { (window.jspdf && window.jspdf.jsPDF) ? res(window.jspdf.jsPDF) : rej(new Error('Library PDF tidak valid')); };
+      sc.onerror = function () { rej(new Error('Library PDF gagal dimuat. Cek internet lalu coba lagi.')); };
+      document.head.appendChild(sc);
+    });
+  }
+
+  async function buildPdf(mode) {   // mode: 'pengajuan' | 'perjalanan' | 'klaim'
+    try {
+      var kl = mode === 'klaim';
+      var mk = mode === 'pengajuan' ? pengMk : currentMonth;
+      var all = mode === 'pengajuan' ? rencanaFor(mk) : getEntriesForMonth(mk);
+      var ents = all.filter(function (e) { return kl ? isKlaim(e) : !isKlaim(e); })
+        .sort(function (a, b) { return String(a.tanggalMulai).localeCompare(String(b.tanggalMulai)); });
+      if (!ents.length) { toast('Belum ada data untuk PDF ini', 'err'); return; }
+      toast('Membuat PDF...', 'ok');
+      var JsPDF = await loadJsPdf();
+      var doc = new JsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+
+      var PW = 210, PH = 297, M = 12, BOT = PH - 14, LH = 4.3, PAD = 0.9, FS = 9;
+      var CW = [32, 62, 26, 66], X = [M, M + 32, M + 94, M + 120], TW = 186;
+      var y = M;
+
+      function setF(b, size) { doc.setFont('helvetica', b ? 'bold' : 'normal'); doc.setFontSize(size || FS); }
+      function line(x1, y1, x2, y2) { doc.line(x1, y1, x2, y2); }
+      // pecah teks per lebar; kata yang lebih panjang dari kolom dipotong per huruf (tidak meluber)
+      function wrap(text, maxW, bold) {
+        setF(bold);
+        var out = [];
+        String(text == null ? '' : text).split('\n').forEach(function (para) {
+          var words = para.split(/\s+/).filter(Boolean), cur = '';
+          if (!words.length) { out.push(''); return; }
+          words.forEach(function (w) {
+            while (doc.getTextWidth(w) > maxW) {
+              var k = w.length;
+              while (k > 1 && doc.getTextWidth(w.slice(0, k)) > maxW) k--;
+              if (cur) { out.push(cur); cur = ''; }
+              out.push(w.slice(0, k)); w = w.slice(k);
+            }
+            var t = cur ? cur + ' ' + w : w;
+            if (doc.getTextWidth(t) <= maxW) cur = t; else { out.push(cur); cur = w; }
+          });
+          out.push(cur);
+        });
+        return out;
+      }
+      function fitSize(text, maxW, bold) {
+        var sz = FS; setF(bold, sz);
+        while (sz > 6 && doc.getTextWidth(text) > maxW) { sz -= 0.5; setF(bold, sz); }
+        return sz;
+      }
+
+      doc.setLineWidth(0.25); doc.setDrawColor(0); doc.setTextColor(0);
+
+      // ----- judul + pilihan a/b/c -----
+      var letter = mode === 'pengajuan' ? 'a' : mode === 'perjalanan' ? 'b' : 'c';
+      var tH = 7, oH = 5, gap = 3;
+      doc.rect(M, y, TW, tH + oH * 3 + gap);
+      setF(true, 11); doc.text('PERMOHONAN PEMBAYARAN', M + TW / 2, y + 5, { align: 'center' });
+      [['a', 'Pengajuan DANA ADVANCE'], ['b', 'Penyelesaian dana ADVANCE yang diterima'], ['c', 'REIMBURSE ( klaim ) Lampirkan BON Asli']].forEach(function (o, i) {
+        var ry = y + tH + oH * i;
+        setF(false); doc.text(o[0], X[0] + CW[0] / 2, ry + 3.6, { align: 'center' });
+        doc.text(o[1], X[1] + 1.2, ry + 3.6);
+        if (o[0] === letter) { doc.setLineWidth(0.4); doc.ellipse(X[0] + CW[0] / 2, ry + 2.5, 3.4, 2.3, 'S'); doc.setLineWidth(0.25); }
+      });
+      y += tH + oH * 3 + gap;
+
+      // ----- baris judul tabel (diulang di tiap halaman) -----
+      function headerRow() {
+        var h = 6.5;
+        doc.rect(M, y, TW, h);
+        for (var i = 1; i < 4; i++) line(X[i], y, X[i], y + h);
+        setF(true);
+        ['Tanggal', 'Untuk Pembiayaan', 'Jumlah', 'Keterangan'].forEach(function (t, i) { doc.text(t, X[i] + CW[i] / 2, y + 4.4, { align: 'center' }); });
+        y += h;
+      }
+      function newPage() { doc.addPage(); y = M; }
+      function ensure(h, withHeader) { if (y + h > BOT) { newPage(); if (withHeader) headerRow(); return true; } return false; }
+      function spacer() { var h = LH + 1; ensure(h, true); doc.rect(M, y, TW, h); for (var i = 1; i < 4; i++) line(X[i], y, X[i], y + h); y += h; }
+      headerRow();
+
+      // ----- isi: tiap kegiatan = beberapa baris (satu baris = satu baris teks) -----
+      var total = 0;
+      function rowsFor(e) {
+        var rows = [], items = [], ket = [];
+        if (!kl) {
+          var lbl = ('Allowance ' + (e.namaTrip || ((e.tujuan && e.tujuan[0] && e.tujuan[0].tempat) || '').replace(/^RS[ID]?\s+/, ''))).trim();
+          items.push({ t: lbl, j: +getAllowance(e) || 0 });
+        }
+        (e.biayaLain || []).filter(function (b) { return b.nama || b.jumlah; }).forEach(function (b) { items.push({ t: b.nama || '', j: +b.jumlah || 0 }); });
+        if (kl && !items.length) items.push({ t: '', j: 0 });
+        var itemLines = [];
+        items.forEach(function (it) {
+          wrap(it.t, CW[1] - 2.4, false).forEach(function (l, i) { itemLines.push({ t: l, j: i === 0 ? it.j : null }); });
+          total += it.j;
+        });
+        if (kl) {
+          var k = []; (e.tujuan || []).forEach(function (t) { var ln = [t.tempat].concat((t.aktivitas || []).filter(Boolean)).filter(Boolean).join(' '); if (ln) k.push(ln); });
+          var kt = k.length ? k.join('\n') : (e.namaTrip || '');
+          wrap(kt, CW[3] - 2.4, false).forEach(function (l) { ket.push({ t: l, b: false }); });
+        } else {
+          (e.tujuan || []).forEach(function (t) {
+            if (t.tempat) wrap(t.tempat, CW[3] - 2.4, true).forEach(function (l) { ket.push({ t: l, b: true }); });
+            (t.aktivitas || []).forEach(function (a) { if (a) wrap(a, CW[3] - 2.4, false).forEach(function (l) { ket.push({ t: l, b: false }); }); });
+          });
+        }
+        var tgl = [formatDateExcel(e)]; var du = kl ? '' : formatDurasi(e); if (du) tgl.push(du);
+        var n = Math.max(itemLines.length, ket.length, tgl.length, 1);
+        for (var i = 0; i < n; i++) rows.push({ d: tgl[i] || '', it: itemLines[i] || null, k: ket[i] || null });
+        return rows;
+      }
+      function drawRows(rows) {
+        var h = rows.length * LH + PAD * 2;
+        doc.rect(M, y, TW, h);
+        for (var i = 1; i < 4; i++) line(X[i], y, X[i], y + h);
+        rows.forEach(function (r, i) {
+          var by = y + PAD + LH * i + LH * 0.76;
+          if (r.d) { fitSize(r.d, CW[0] - 2.4, false); doc.text(r.d, X[0] + CW[0] / 2, by, { align: 'center' }); }
+          setF(false);
+          if (r.it) {
+            doc.text(r.it.t, X[1] + 1.2, by);
+            if (r.it.j !== null) doc.text(rp(r.it.j), X[3] - 1.2, by, { align: 'right' });
+          }
+          if (r.k) { setF(r.k.b); doc.text(r.k.t, X[3] + 1.2, by); setF(false); }
+        });
+        y += h;
+      }
+      ents.forEach(function (e) {
+        var rows = rowsFor(e);
+        var need = LH + 1 + rows.length * LH + PAD * 2;
+        var full = BOT - M - 16;
+        if (need <= full) { ensure(need, true); spacer(); drawRows(rows); }
+        else {   // kegiatan sangat panjang: pecah per baris teks
+          spacer();
+          while (rows.length) {
+            var room = Math.floor((BOT - y - PAD * 2) / LH);
+            if (room < 2) { newPage(); headerRow(); room = Math.floor((BOT - y - PAD * 2) / LH); }
+            drawRows(rows.splice(0, room));
+          }
+        }
+      });
+      spacer();
+      var th = LH + 2;
+      ensure(th, true);
+      doc.rect(M, y, TW, th); for (var q = 1; q < 4; q++) line(X[q], y, X[q], y + th);
+      setF(true); doc.text('Total', X[1] + CW[1] / 2, y + 4.2, { align: 'center' });
+      doc.text(rp(total), X[3] - 1.2, y + 4.2, { align: 'right' });
+      y += th;
+      spacer();
+      y += 4;
+
+      // ----- ringkasan penyelesaian -----
+      if (mode === 'perjalanan') {
+        var peng = +(state.pengajuanPerBulan[currentMonth] || 0), sel = peng - total;
+        ensure(LH * 3 + 2);
+        setF(false);
+        doc.text('Pengajuan', X[0] + 1.2, y + 3.2); doc.text(rp(peng), X[3] - 1.2, y + 3.2, { align: 'right' }); y += LH;
+        doc.text('Realisasi', X[0] + 1.2, y + 3.2); doc.text(rp(total), X[3] - 1.2, y + 3.2, { align: 'right' }); y += LH;
+        doc.text(sel >= 0 ? 'Kelebihan' : 'Kurang', X[0] + 1.2, y + 3.2);
+        setF(true); doc.setTextColor(200, 0, 0); doc.text(rp(sel), X[3] - 1.2, y + 3.2, { align: 'right' }); doc.setTextColor(0); setF(false);
+        y += LH + 4;
+      }
+
+      // ----- tanda tangan (satu blok, tidak dipisah antar halaman) -----
+      ensure(7 + 20 + 6 + 4);
+      setF(false);
+      doc.text('Dibuat oleh,', X[0] + 1.2, y + 3.4); doc.text('Mengetahui,', X[2] + 1.2, y + 3.4); doc.text('Menyetujui,', X[3] + 1.2, y + 3.4);
+      var tt = state.meta && state.meta.ttd;
+      if (tt) {
+        var hh = 17, ww = hh * (state.meta.ttdW || 166) / (state.meta.ttdH || 220);
+        try { doc.addImage(tt, 'PNG', X[0] + 2, y + 5, ww, hh); } catch (er) { console.warn('ttd gagal', er); }
+      } else {
+        setTimeout(function () { toast('Tanda tangan belum diisi. Buka Pengaturan, lalu Pilih foto tanda tangan.', 'err'); }, 1800);
+      }
+      var py = y + 7 + 20 + 3;
+      doc.text('(' + ((state.meta && state.meta.nama) || '.................') + ')', X[0] + 1.2, py);
+      doc.text('(.......................)', X[1] + 1.2, py);
+      doc.text('(.................)', X[2] + 1.2, py);
+      doc.text('(.................)', X[3] + 1.2, py);
+      y = py + 8;
+
+      // ----- catatan allowance (bukan untuk klaim) -----
+      if (!kl) {
+        var notes = [['Perjalanan tidak menginap', 'Rp. 125.000/hari'], ['Perjalanan menginap utk Sales & Teknisi', 'Rp. 300.000/hari'],
+          ['Perjalanan menginap utk Supervisor', 'Rp. 350.000/hari'], ['Perjalanan menginap utk Asisten Manager', 'Rp. 400.000/hari'],
+          ['Perjalanan menginap utk Manager', 'Rp. 500.000/hari']];
+        var l1 = wrap('Allowance perjalanan tidak termasuk biaya tiket pesawat dan kendaraan umum (dan taxi dalam kota)', TW - 2.4, false);
+        var l2 = wrap('Pengajuan untuk allowance ini harap dikirimkan ke Keuangan 2 (dua) hari sebelum keberangkatan', TW - 2.4, false);
+        ensure(LH * (1 + notes.length + l1.length + l2.length) + 6);
+        setF(false);
+        doc.text('Allowance untuk perjalanan up Country', X[0] + 1.2, y + 3.2); y += LH + 2;
+        notes.forEach(function (n) { doc.text(n[0], X[0] + 1.2, y + 3.2); doc.text(n[1], X[2] + 1.2, y + 3.2); y += LH; });
+        y += 2;
+        l1.concat(l2).forEach(function (t) { doc.text(t, X[0] + 1.2, y + 3.2); y += LH; });
+      }
+
+      // nomor halaman
+      var pages = doc.getNumberOfPages();
+      for (var pg = 1; pg <= pages && pages > 1; pg++) { doc.setPage(pg); setF(false, 7.5); doc.setTextColor(120); doc.text('Halaman ' + pg + ' / ' + pages, PW - M, PH - 6, { align: 'right' }); doc.setTextColor(0); }
+
+      var awal = mode === 'pengajuan' ? 'Pengajuan' : mode === 'klaim' ? 'Klaim' : 'Penyelesaian';
+      downloadBlob(doc.output('blob'), awal + '_' + monthLabelID(mk).replace(/\s+/g, '_') + '.pdf');
+      toast('PDF di-download', 'ok');
+    } catch (err) {
+      console.error('pdf error:', err);
+      toast('PDF error: ' + err.message, 'err');
+    }
+  }
+  window.exportPdf = buildPdf;
+
   /* ---------- satu tombol Tambah dan satu tombol Download ---------- */
   function showSheet(id, title, items) {
     var bg = $(id);
@@ -889,6 +1106,23 @@
     bg.querySelector('.x').onclick = function () { bg.classList.remove('show'); };
     var box = bg.querySelector('div[style]');
     items.forEach(function (it) {
+      if (it.actions) {
+        var row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:12px;padding:8px 10px';
+        var info = document.createElement('div');
+        info.style.cssText = 'flex:1;min-width:0';
+        info.innerHTML = '<div style="font-weight:600">' + it.label + '</div><div style="font-size:12px;color:var(--muted)">' + (it.sub || '') + '</div>';
+        row.appendChild(info);
+        it.actions.forEach(function (ac) {
+          var ab = document.createElement('button');
+          ab.className = 'btn sm'; ab.textContent = ac.t;
+          ab.style.background = ac.t === 'PDF' ? '#dc2626' : (it.color || '#059669');
+          ab.onclick = function () { bg.classList.remove('show'); ac.fn(); };
+          row.appendChild(ab);
+        });
+        box.appendChild(row);
+        return;
+      }
       var b = document.createElement('button');
       b.className = 'btn' + (it.color ? '' : ' sec');
       if (it.color) b.style.background = it.color;
@@ -911,9 +1145,9 @@
     var rc = rencanaFor(pengMk || nextMk(currentMonth));
     var sum = function (l) { return l.reduce(function (a, e) { return a + entryTotal(e); }, 0); };
     var items = [];
-    if (rc.length) items.push({ label: '📄 Pengajuan ' + monthLabelID(pengMk), sub: 'Excel • Rp ' + rp(sum(rc)), color: '#059669', fn: function () { buildExcel('pengajuan'); } });
-    if (tr.length) items.push({ label: '📄 Penyelesaian ' + monthLabelID(currentMonth), sub: 'Excel • Rp ' + rp(sum(tr)), color: '#059669', fn: function () { buildExcel('perjalanan'); } });
-    if (kl.length) items.push({ label: '📄 Klaim ' + monthLabelID(currentMonth), sub: 'Excel • Rp ' + rp(sum(kl)), color: '#7c3aed', fn: function () { buildKlaimExcel(); } });
+    if (rc.length) items.push({ label: 'Pengajuan ' + monthLabelID(pengMk), sub: rc.length + ' rencana • Rp ' + rp(sum(rc)), actions: [{ t: 'Excel', fn: function () { buildExcel('pengajuan'); } }, { t: 'PDF', fn: function () { buildPdf('pengajuan'); } }] });
+    if (tr.length) items.push({ label: 'Penyelesaian ' + monthLabelID(currentMonth), sub: tr.length + ' kegiatan • Rp ' + rp(sum(tr)), actions: [{ t: 'Excel', fn: function () { buildExcel('perjalanan'); } }, { t: 'PDF', fn: function () { buildPdf('perjalanan'); } }] });
+    if (kl.length) items.push({ label: 'Klaim ' + monthLabelID(currentMonth), sub: kl.length + ' klaim • Rp ' + rp(sum(kl)), color: '#7c3aed', actions: [{ t: 'Excel', fn: function () { buildKlaimExcel(); } }, { t: 'PDF', fn: function () { buildPdf('klaim'); } }] });
     if (fotoCount(tr)) items.push({ label: '📷 Nota perjalanan', sub: 'Word • ' + fotoCount(tr) + ' foto', fn: function () { docxFor('perjalanan'); } });
     if (fotoCount(kl)) items.push({ label: '📷 Nota klaim', sub: 'Word • ' + fotoCount(kl) + ' foto', fn: function () { docxFor('klaim'); } });
     if (!items.length) { toast('Belum ada data untuk di-download', 'err'); return; }
