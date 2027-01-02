@@ -827,8 +827,6 @@
         '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" data-ed="' + e.id + '">✏️ Edit</button>' +
         '<button class="btn sec sm" data-real="' + e.id + '">Jadikan realisasi</button></div></div>';
     });
-    h += '<div style="display:grid;gap:8px;margin-top:12px"><button class="btn full" id="btnRencanaAdd">+ Tambah Rencana</button>' +
-      '<button class="btn ok full" id="btnRencanaXls">⬇ Download Excel Pengajuan</button></div>';
     body.innerHTML = h;
     $('pengMonth').onchange = function () { pengMk = this.value; lastCur = currentMonth; renderRencana(); };
     body.querySelectorAll('[data-ed]').forEach(function (b) { b.onclick = function () { openEntryModal(b.getAttribute('data-ed')); }; });
