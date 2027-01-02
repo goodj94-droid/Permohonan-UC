@@ -36,7 +36,10 @@
   window.getAvailableMonths = function () {
     var set = new Set();
     state.entries.forEach(function (e) { if (!e.rencana) set.add(monthKey(e.tanggalMulai)); });
-    Object.keys(state.pengajuanPerBulan).forEach(function (k) { set.add(k); });
+    var planOnly = {};
+    state.entries.forEach(function (e) { if (e.rencana) planOnly[monthKey(e.tanggalMulai)] = 1; });
+    state.entries.forEach(function (e) { if (!e.rencana) delete planOnly[monthKey(e.tanggalMulai)]; });
+    Object.keys(state.pengajuanPerBulan).forEach(function (k) { if (!planOnly[k] || k === currentMonth) set.add(k); });
     set.add(todayISO().substring(0, 7));
     return Array.from(set).sort().reverse();
   };
@@ -216,6 +219,7 @@
 
   var baseRenderAll = window.renderAll;
   window.renderAll = function () {
+    syncPengajuan();
     baseRenderAll.apply(this, arguments);
     build();
     oneDownloadButton();
@@ -1156,6 +1160,30 @@
     var bw = document.querySelector('.actions-bar button[onclick="exportDocx()"]');
     if (bx && !bx.__one) { bx.__one = true; bx.textContent = '⬇ Download'; bx.onclick = showDownload; }
     if (bw) bw.style.display = 'none';
+  }
+
+
+  /* ---------- angka Pengajuan bulan = total Rencana Pengajuan bulan itu ---------- */
+  function syncPengajuan() {
+    var tot = {}, changed = false;
+    state.entries.forEach(function (e) { if (e.rencana) { var m = monthKey(e.tanggalMulai); tot[m] = (tot[m] || 0) + entryTotal(e); } });
+    Object.keys(tot).forEach(function (m) {
+      if (state.pengajuanPerBulan[m] !== tot[m]) { state.pengajuanPerBulan[m] = tot[m]; changed = true; }
+    });
+    if (changed) scheduleSave();
+    var inp = $('metaPengajuan');
+    if (inp) {
+      var auto = currentMonth in tot;
+      inp.readOnly = auto;
+      inp.style.opacity = auto ? '.7' : '';
+      var note = $('pengAuto');
+      if (!note && inp.parentNode) {
+        note = document.createElement('div');
+        note.id = 'pengAuto'; note.className = 'help';
+        inp.parentNode.appendChild(note);
+      }
+      if (note) note.textContent = auto ? 'Otomatis dari Rencana Pengajuan bulan ini' : '';
+    }
   }
 
   /* ---------- mulai ---------- */
